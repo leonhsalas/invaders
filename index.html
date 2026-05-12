@@ -1,0 +1,501 @@
+<style>
+    body {
+        background-color: black;
+        margin: 0;
+    }
+
+    canvas {
+        border: 5px solid white;
+        border-bottom: transparent;
+        margin: 0 auto;
+        display: block;
+    }
+</style>
+
+<canvas></canvas>
+
+<img hidden id="sprite" src="s-l1200.jpg" alt="">
+
+<script>
+    const canvas = document.querySelector('canvas')
+    const ctx = canvas.getContext('2d')
+    const sprite = document.querySelector('#sprite')
+
+    canvas.width = 600
+    canvas.height = 540
+
+    const ALIEN_W = 44
+    const ALIEN_H = 32
+    const SHIP_W = 50
+    const SHIP_H = 28
+    const SHOT_W = 4
+    const SHOT_H = 14
+    const UFO_W = 50
+    const UFO_H = 22
+    const COLS = 7
+    const ROWS = 3
+    const ALIEN_SPACING_X = 55
+    const ALIEN_SPACING_Y = 45
+
+    const ALIEN_SHOT_W = 3
+    const ALIEN_SHOT_H = 10
+    const ALIEN_SHOT_SPEED = 2
+    const MAX_ALIEN_SHOTS = 3
+    const ALIEN_FIRE_CHANCE = 0.012
+
+    const SHIELD_BLOCK = 5
+    const SHIELD_COLS = 11
+    const SHIELD_ROWS = 8
+
+    const HUD_TOP = 30
+    const BASELINE_Y = canvas.height - 40
+
+    const SCORE_BY_ROW = [30, 20, 10]
+    const UFO_SCORES = [50, 100, 150, 300]
+
+    const SPRITE = {
+        ufo:     { sx: 723, sy: 173, sw: 205, sh:  90 },
+        squid:   { sx: 936, sy: 424, sw: 100, sh: 100 },
+        octopus: { sx: 615, sy: 424, sw: 151, sh: 100 },
+        crab1:   { sx: 615, sy: 713, sw: 151, sh: 110 },
+        crab2:   { sx: 910, sy: 714, sw: 151, sh: 110 },
+        ship:    { sx: 166, sy: 729, sw: 188, sh: 101 },
+    }
+
+    let lives = 3
+    let score = 0
+    let gameOver = false
+    let shipHitTimer = 0
+
+    let shipX = canvas.width / 2 - SHIP_W / 2
+    const shipY = BASELINE_Y - SHIP_H - 4
+
+    let shotX = 0
+    let shotY = 0
+    let rightpressed = false
+    let leftpressed = false
+    let shotislaunched = false
+
+    let direction = 0
+
+    const alienStartX = 75
+    const alienCols = []
+    for (let c = 0; c < COLS; c++) {
+        alienCols.push(alienStartX + c * ALIEN_SPACING_X)
+    }
+    const alienRowStart = HUD_TOP + 20
+    const alienRows = [
+        alienRowStart,
+        alienRowStart + ALIEN_SPACING_Y,
+        alienRowStart + ALIEN_SPACING_Y * 2
+    ]
+
+    const aliens = []
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            aliens.push({ col: c, row: r, alive: true })
+        }
+    }
+
+    const alienShots = []
+
+    function createShieldBlocks(baseX, baseY) {
+        const blocks = []
+        for (let r = 0; r < SHIELD_ROWS; r++) {
+            for (let c = 0; c < SHIELD_COLS; c++) {
+                if (r >= SHIELD_ROWS - 3 && c >= 4 && c <= 6) continue
+                blocks.push({
+                    x: baseX + c * SHIELD_BLOCK,
+                    y: baseY + r * SHIELD_BLOCK,
+                    alive: true
+                })
+            }
+        }
+        return blocks
+    }
+
+    const shieldBaseY = shipY - 55
+    const shieldPositions = [75, 195, 335, 455]
+    const shields = shieldPositions.map(x => createShieldBlocks(x, shieldBaseY))
+
+    let ufoX = -UFO_W
+    let ufoActive = false
+
+    function sprDraw(key, dx, dy, dw, dh) {
+        const s = SPRITE[key]
+        ctx.drawImage(sprite, s.sx, s.sy, s.sw, s.sh, dx, dy, dw, dh)
+    }
+
+    function cleanCanvas() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height)
+    }
+
+    function drawHUD() {
+        ctx.fillStyle = '#ffffff'
+        ctx.font = '16px monospace'
+        ctx.textAlign = 'left'
+        ctx.fillText('SCORE', 10, 16)
+        ctx.fillText(score.toString().padStart(4, '0'), 10, 32)
+
+        ctx.textAlign = 'center'
+        ctx.fillText('HI-SCORE', canvas.width / 2, 16)
+
+        ctx.fillStyle = '#00ff00'
+        ctx.fillRect(0, BASELINE_Y, canvas.width, 2)
+
+        ctx.fillStyle = '#ffffff'
+        ctx.textAlign = 'left'
+        ctx.font = '14px monospace'
+        ctx.fillText(lives.toString(), 10, BASELINE_Y + 22)
+        for (let i = 0; i < lives - 1; i++) {
+            sprDraw('ship', 30 + i * 42, BASELINE_Y + 8, 32, 18)
+        }
+
+        ctx.textAlign = 'left'
+    }
+
+    function drawShip() {
+        if (shipHitTimer > 0) {
+            if (Math.floor(shipHitTimer / 5) % 2 === 0) return
+        }
+        sprDraw('ship', shipX, shipY, SHIP_W, SHIP_H)
+    }
+
+    function drawAliens() {
+        for (const alien of aliens) {
+            if (!alien.alive) continue
+            let type
+            if (alien.row === 0) type = 'squid'
+            else if (alien.row === 1) type = 'crab1'
+            else type = 'octopus'
+            sprDraw(type, alienCols[alien.col], alienRows[alien.row], ALIEN_W, ALIEN_H)
+        }
+    }
+
+    function drawShields() {
+        ctx.fillStyle = '#e81010'
+        for (const shield of shields) {
+            for (const block of shield) {
+                if (block.alive) {
+                    ctx.fillRect(block.x, block.y, SHIELD_BLOCK, SHIELD_BLOCK)
+                }
+            }
+        }
+    }
+
+    function drawUFO() {
+        if (ufoActive) {
+            sprDraw('ufo', ufoX, HUD_TOP + 5, UFO_W, UFO_H)
+        }
+    }
+
+    function drawShot() {
+        if (shotislaunched) {
+            shotY -= 5
+            if (shotY <= HUD_TOP) {
+                shotislaunched = false
+            }
+            ctx.fillStyle = '#ffffff'
+            ctx.fillRect(shotX, shotY, SHOT_W, SHOT_H)
+        }
+    }
+
+    function drawAlienShots() {
+        ctx.fillStyle = '#ffff66'
+        for (const s of alienShots) {
+            ctx.fillRect(s.x, s.y, ALIEN_SHOT_W, ALIEN_SHOT_H)
+        }
+    }
+
+    function drawGameOver() {
+        ctx.fillStyle = '#ff0000'
+        ctx.font = 'bold 40px monospace'
+        ctx.textAlign = 'center'
+        ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 10)
+        ctx.fillStyle = '#ffffff'
+        ctx.font = '18px monospace'
+        ctx.fillText('SCORE: ' + score, canvas.width / 2, canvas.height / 2 + 25)
+        ctx.font = '14px monospace'
+        ctx.fillText('Press ENTER to restart', canvas.width / 2, canvas.height / 2 + 55)
+        ctx.textAlign = 'left'
+    }
+
+    function shipMovement() {
+        if (shipHitTimer > 0) return
+        if (rightpressed && shipX < canvas.width - SHIP_W) {
+            shipX += 3
+        } else if (leftpressed && shipX > 0) {
+            shipX -= 3
+        }
+    }
+
+    function aliensMovement() {
+        const speed = 0.25
+        if (direction === 0) {
+            for (let c = 0; c < COLS; c++) alienCols[c] -= speed
+            if (alienCols[0] <= 10) {
+                for (let c = 0; c < COLS; c++) {
+                    alienCols[c] = 10 + c * ALIEN_SPACING_X
+                }
+                for (let r = 0; r < ROWS; r++) alienRows[r] += 20
+                direction = 1
+            }
+        } else {
+            for (let c = 0; c < COLS; c++) alienCols[c] += speed
+            if (alienCols[COLS - 1] >= canvas.width - ALIEN_W - 10) {
+                for (let c = 0; c < COLS; c++) {
+                    alienCols[c] = (canvas.width - ALIEN_W - 10) - (COLS - 1 - c) * ALIEN_SPACING_X
+                }
+                for (let r = 0; r < ROWS; r++) alienRows[r] += 20
+                direction = 0
+            }
+        }
+    }
+
+    function alienShooting() {
+        if (alienShots.length >= MAX_ALIEN_SHOTS) return
+        if (Math.random() > ALIEN_FIRE_CHANCE) return
+
+        const bottomAliens = []
+        for (let c = 0; c < COLS; c++) {
+            let lowest = null
+            for (const alien of aliens) {
+                if (alien.col === c && alien.alive) {
+                    if (!lowest || alien.row > lowest.row) lowest = alien
+                }
+            }
+            if (lowest) bottomAliens.push(lowest)
+        }
+        if (bottomAliens.length === 0) return
+
+        const shipCenterX = shipX + SHIP_W / 2
+        let shooter
+        if (Math.random() < 0.7) {
+            let closest = null
+            let closestDist = Infinity
+            for (const a of bottomAliens) {
+                const ax = alienCols[a.col] + ALIEN_W / 2
+                const dist = Math.abs(ax - shipCenterX)
+                if (dist < closestDist) {
+                    closestDist = dist
+                    closest = a
+                }
+            }
+            shooter = closest
+        } else {
+            shooter = bottomAliens[Math.floor(Math.random() * bottomAliens.length)]
+        }
+
+        const originX = alienCols[shooter.col] + ALIEN_W / 2
+        const originY = alienRows[shooter.row] + ALIEN_H
+        const dx = shipCenterX - originX
+        const dy = shipY - originY
+        const dist = Math.sqrt(dx * dx + dy * dy)
+        const vx = (dx / dist) * ALIEN_SHOT_SPEED
+        const vy = (dy / dist) * ALIEN_SHOT_SPEED
+
+        alienShots.push({
+            x: originX - ALIEN_SHOT_W / 2,
+            y: originY,
+            vx: vx,
+            vy: vy
+        })
+    }
+
+    function alienShotsMovement() {
+        for (let i = alienShots.length - 1; i >= 0; i--) {
+            alienShots[i].x += alienShots[i].vx
+            alienShots[i].y += alienShots[i].vy
+            if (alienShots[i].y > BASELINE_Y || alienShots[i].x < 0 || alienShots[i].x > canvas.width) {
+                alienShots.splice(i, 1)
+            }
+        }
+    }
+
+    function ufoMovement() {
+        if (ufoActive) {
+            ufoX += 1.5
+            if (ufoX > canvas.width + UFO_W) {
+                ufoActive = false
+            }
+        } else {
+            if (Math.random() < 0.002) {
+                ufoX = -UFO_W
+                ufoActive = true
+            }
+        }
+    }
+
+    function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+        return ax + aw > bx && ax < bx + bw && ay < by + bh && ay + ah > by
+    }
+
+    function playerShotCollisions() {
+        if (!shotislaunched) return
+
+        for (const alien of aliens) {
+            if (!alien.alive) continue
+            const ax = alienCols[alien.col]
+            const ay = alienRows[alien.row]
+            if (rectsOverlap(shotX, shotY, SHOT_W, SHOT_H, ax, ay, ALIEN_W, ALIEN_H)) {
+                alien.alive = false
+                score += SCORE_BY_ROW[alien.row]
+                shotislaunched = false
+                return
+            }
+        }
+
+        if (ufoActive) {
+            if (rectsOverlap(shotX, shotY, SHOT_W, SHOT_H, ufoX, HUD_TOP + 5, UFO_W, UFO_H)) {
+                ufoActive = false
+                score += UFO_SCORES[Math.floor(Math.random() * UFO_SCORES.length)]
+                shotislaunched = false
+                return
+            }
+        }
+
+        for (const shield of shields) {
+            for (const block of shield) {
+                if (!block.alive) continue
+                if (rectsOverlap(shotX, shotY, SHOT_W, SHOT_H,
+                    block.x, block.y, SHIELD_BLOCK, SHIELD_BLOCK)) {
+                    block.alive = false
+                    shotislaunched = false
+                    return
+                }
+            }
+        }
+    }
+
+    function hitPlayer() {
+        lives--
+        alienShots.length = 0
+        shotislaunched = false
+        if (lives <= 0) {
+            gameOver = true
+        } else {
+            shipHitTimer = 90
+            shipX = canvas.width / 2 - SHIP_W / 2
+        }
+    }
+
+    function alienShotCollisions() {
+        if (shipHitTimer > 0) return
+        for (let i = alienShots.length - 1; i >= 0; i--) {
+            const s = alienShots[i]
+
+            if (rectsOverlap(s.x, s.y, ALIEN_SHOT_W, ALIEN_SHOT_H,
+                shipX, shipY, SHIP_W, SHIP_H)) {
+                alienShots.splice(i, 1)
+                hitPlayer()
+                return
+            }
+
+            let hitShield = false
+            for (const shield of shields) {
+                for (const block of shield) {
+                    if (!block.alive) continue
+                    if (rectsOverlap(s.x, s.y, ALIEN_SHOT_W, ALIEN_SHOT_H,
+                        block.x, block.y, SHIELD_BLOCK, SHIELD_BLOCK)) {
+                        block.alive = false
+                        alienShots.splice(i, 1)
+                        hitShield = true
+                        break
+                    }
+                }
+                if (hitShield) break
+            }
+        }
+    }
+
+    function restartGame() {
+        lives = 3
+        score = 0
+        gameOver = false
+        shipHitTimer = 0
+        shipX = canvas.width / 2 - SHIP_W / 2
+        shotislaunched = false
+        alienShots.length = 0
+        direction = 0
+        ufoActive = false
+        ufoX = -UFO_W
+        for (let c = 0; c < COLS; c++) {
+            alienCols[c] = alienStartX + c * ALIEN_SPACING_X
+        }
+        alienRows[0] = alienRowStart
+        alienRows[1] = alienRowStart + ALIEN_SPACING_Y
+        alienRows[2] = alienRowStart + ALIEN_SPACING_Y * 2
+        for (const alien of aliens) alien.alive = true
+        for (const shield of shields) {
+            for (const block of shield) block.alive = true
+        }
+    }
+
+    function initEvents() {
+        document.addEventListener('keydown', function (event) {
+            const { key } = event
+            if (gameOver) {
+                if (key === 'Enter') restartGame()
+                return
+            }
+            if (key === 'Right' || key === 'ArrowRight') {
+                rightpressed = true
+            } else if (key === 'Left' || key === 'ArrowLeft') {
+                leftpressed = true
+            } else if (key === 'Up' || key === 'ArrowUp' || key === ' ') {
+                if (!shotislaunched && shipHitTimer === 0) {
+                    shotislaunched = true
+                    shotX = shipX + SHIP_W / 2 - SHOT_W / 2
+                    shotY = shipY
+                }
+            }
+        })
+
+        document.addEventListener('keyup', function (event) {
+            const { key } = event
+            if (key === 'Right' || key === 'ArrowRight') {
+                rightpressed = false
+            } else if (key === 'Left' || key === 'ArrowLeft') {
+                leftpressed = false
+            }
+        })
+    }
+
+    function draw() {
+        cleanCanvas()
+        drawHUD()
+
+        if (gameOver) {
+            drawGameOver()
+            window.requestAnimationFrame(draw)
+            return
+        }
+
+        if (shipHitTimer > 0) shipHitTimer--
+
+        drawShip()
+        drawAliens()
+        drawShields()
+        drawUFO()
+        drawShot()
+        drawAlienShots()
+        playerShotCollisions()
+        alienShotCollisions()
+        aliensMovement()
+        alienShooting()
+        alienShotsMovement()
+        ufoMovement()
+        shipMovement()
+        window.requestAnimationFrame(draw)
+    }
+
+    sprite.addEventListener('load', function () {
+        initEvents()
+        draw()
+    })
+
+    if (sprite.complete) {
+        initEvents()
+        draw()
+    }
+</script>
